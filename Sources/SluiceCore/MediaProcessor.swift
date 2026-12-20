@@ -52,9 +52,9 @@ public enum MediaProcessor {
         }
 
         let desiredPreset = preset.avPresetName
-        let isCompatible = await AVAssetExportSession.determineCompatibility(
-            ofExportPreset: desiredPreset,
-            with: asset,
+        let isCompatible = await isPresetCompatible(
+            presetName: desiredPreset,
+            asset: asset,
             outputFileType: preset.avFileType
         )
 
@@ -64,9 +64,9 @@ public enum MediaProcessor {
             selectedPreset = desiredPreset
         } else {
             let fallbackPreset = preset.isAudioOnly ? AVAssetExportPresetAppleM4A : AVAssetExportPresetMediumQuality
-            let fallbackCompatible = await AVAssetExportSession.determineCompatibility(
-                ofExportPreset: fallbackPreset,
-                with: asset,
+            let fallbackCompatible = await isPresetCompatible(
+                presetName: fallbackPreset,
+                asset: asset,
                 outputFileType: preset.avFileType
             )
             guard fallbackCompatible else {
@@ -190,5 +190,21 @@ public enum MediaProcessor {
         }
 
         return writtenFrames
+    }
+
+    private static func isPresetCompatible(
+        presetName: String,
+        asset: AVAsset,
+        outputFileType: AVFileType?
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            AVAssetExportSession.determineCompatibility(
+                ofExportPreset: presetName,
+                with: asset,
+                outputFileType: outputFileType
+            ) { compatible in
+                continuation.resume(returning: compatible)
+            }
+        }
     }
 }
