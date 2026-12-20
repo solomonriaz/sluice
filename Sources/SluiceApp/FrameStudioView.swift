@@ -307,7 +307,7 @@ private enum SampleWindowRenderer {
         ]
         for (x, color) in dots {
             ctx.setFillColor(color)
-            ctx.fillEllipse(in: CGRect(x: x, y: height - 29, width: 12, height: 12))
+            ctx.fillEllipse(in: CGRect(x: x, y: CGFloat(height - 29), width: 12, height: 12))
         }
 
         // Left sidebar
