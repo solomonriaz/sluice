@@ -1,0 +1,85 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Test, Build & Package (macOS)
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run SluiceCore tests
+        run: swift test --verbose
+
+      - name: Ensure XcodeGen is installed
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build universal Release app
+        run: |
+          xcodebuild \
+            -project Sluice.xcodeproj \
+            -scheme Sluice \
+            -configuration Release \
+            -derivedDataPath build/DerivedData \
+            ARCHS="arm64 x86_64" \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_ALLOWED=YES \
+            build
+
+      - name: Verify bundle signature and architectures
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release/Sluice.app"
+          test -d "$APP_PATH"
+          codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          lipo -info "$APP_PATH/Contents/MacOS/Sluice"
+
+      - name: Package DMG
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release/Sluice.app"
+          mkdir -p dist/dmg-root
+          cp -R "$APP_PATH" dist/dmg-root/
+          ln -s /Applications dist/dmg-root/Applications
+          hdiutil create -volname "Sluice" -srcfolder dist/dmg-root -ov -format UDZO dist/Sluice-macOS.dmg
+          rm -rf dist/dmg-root
+          ls -lh dist/Sluice-macOS.dmg
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sluice-macOS
+          path: dist/Sluice-macOS.dmg
+          retention-days: 30
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/Sluice-macOS.dmg --clobber
+          else
+            gh release create "$TAG" dist/Sluice-macOS.dmg \
+              --title "Sluice ${TAG}" \
+              --generate-notes
+          fi

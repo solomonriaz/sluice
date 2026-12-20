@@ -1,0 +1,118 @@
+import XCTest
+import Foundation
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+import SluiceCore
+
+final class ImageProcessorTests: XCTestCase {
+    private func makeTestImageData(width: Int, height: Int, withMetadata: Bool = false, format: UTType = .jpeg) throws -> Data {
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            XCTFail("Failed to allocate test CGContext")
+            throw ImageProcessorError.contextCreationFailed
+        }
+
+        ctx.setFillColor(CGColor(srgbRed: 0.98, green: 0.45, blue: 0.09, alpha: 1.0))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        guard let cgImage = ctx.makeImage() else {
+            throw ImageProcessorError.contextCreationFailed
+        }
+
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data as CFMutableData, format.identifier as CFString, 1, nil) else {
+            throw ImageProcessorError.encodeFailed("Destination creation failed")
+        }
+
+        var props: [CFString: Any] = [:]
+        if withMetadata {
+            props[kCGImagePropertyExifDictionary] = [
+                kCGImagePropertyExifUserComment: "Secret Camera Note",
+                kCGImagePropertyExifLensModel: "Studio 50mm"
+            ]
+            props[kCGImagePropertyGPSDictionary] = [
+                kCGImagePropertyGPSLatitude: 37.7749,
+                kCGImagePropertyGPSLatitudeRef: "N",
+                kCGImagePropertyGPSLongitude: 122.4194,
+                kCGImagePropertyGPSLongitudeRef: "W"
+            ]
+            props[kCGImagePropertyTIFFDictionary] = [
+                kCGImagePropertyTIFFMake: "TestCam",
+                kCGImagePropertyTIFFModel: "Model-X"
+            ]
+        }
+
+        CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        return data as Data
+    }
+
+    func testStripMetadataRemovesExifAndGPS() throws {
+        let dirtyJPEG = try makeTestImageData(width: 64, height: 64, withMetadata: true, format: .jpeg)
+
+        // Confirm metadata was embedded first
+        let srcBefore = try XCTUnwrap(CGImageSourceCreateWithData(dirtyJPEG as CFData, nil))
+        let propsBefore = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(srcBefore, 0, nil) as? [CFString: Any])
+        XCTAssertNotNil(propsBefore[kCGImagePropertyExifDictionary] as? NSDictionary)
+        XCTAssertNotNil(propsBefore[kCGImagePropertyGPSDictionary] as? NSDictionary)
+
+        let result = try ImageProcessor.stripMetadata(from: dirtyJPEG)
+        XCTAssertTrue(result.strippedKeys.contains("EXIF"))
+        XCTAssertTrue(result.strippedKeys.contains("GPS"))
+
+        let srcAfter = try XCTUnwrap(CGImageSourceCreateWithData(result.data as CFData, nil))
+        let propsAfter = (CGImageSourceCopyPropertiesAtIndex(srcAfter, 0, nil) as? [CFString: Any]) ?? [:]
+        XCTAssertNil(propsAfter[kCGImagePropertyExifDictionary] as? NSDictionary)
+        XCTAssertNil(propsAfter[kCGImagePropertyGPSDictionary] as? NSDictionary)
+        XCTAssertNil(propsAfter[kCGImagePropertyIPTCDictionary] as? NSDictionary)
+    }
+
+    func testResizeDownsamplesAndPreservesAspect() throws {
+        let png = try makeTestImageData(width: 200, height: 100, format: .png)
+        let resized = try ImageProcessor.resize(data: png, maxDimension: 100, preserveAspect: true)
+        XCTAssertEqual(resized.width, 100)
+        XCTAssertEqual(resized.height, 50)
+
+        // Smaller image should not upscale
+        let small = try makeTestImageData(width: 64, height: 32, format: .png)
+        let unchanged = try ImageProcessor.resize(data: small, maxDimension: 512, preserveAspect: true)
+        XCTAssertEqual(unchanged.width, 64)
+        XCTAssertEqual(unchanged.height, 32)
+    }
+
+    func testConvertPNGToJPEGAndTIFF() throws {
+        let png = try makeTestImageData(width: 64, height: 64, format: .png)
+        let jpegResult = try ImageProcessor.convert(data: png, to: .jpeg, quality: 0.85)
+        XCTAssertEqual(jpegResult.usedFormat, .jpeg)
+        XCTAssertEqual(FileInspector.sniffKind(bytes: jpegResult.data), .jpeg)
+
+        let tiffResult = try ImageProcessor.convert(data: png, to: .tiff)
+        XCTAssertEqual(tiffResult.usedFormat, .tiff)
+        XCTAssertEqual(FileInspector.sniffKind(bytes: tiffResult.data), .tiff)
+    }
+
+    func testFrameScreenshotExpandsCanvasWithValidPNG() throws {
+        let png = try makeTestImageData(width: 80, height: 60, format: .png)
+        let framed = try ImageProcessor.frameScreenshot(
+            data: png,
+            palette: .obsidian,
+            padding: 20,
+            cornerRadius: 8,
+            shadowRadius: 10
+        )
+
+        XCTAssertEqual(FileInspector.sniffKind(bytes: framed), .png)
+        let src = try XCTUnwrap(CGImageSourceCreateWithData(framed as CFData, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+        XCTAssertEqual((props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue, 120)
+        XCTAssertEqual((props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, 100)
+    }
+}
