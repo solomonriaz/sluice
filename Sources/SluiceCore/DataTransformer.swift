@@ -73,26 +73,18 @@ public enum DataTransformer {
                     fieldStarted = true
                     index = source.index(after: index)
                     continue
-                } else if char == "\r" {
+                } else if char == "\r\n" || char == "\r" || char == "\n" {
                     currentRow.append(currentField)
                     rows.append(currentRow)
                     currentRow = []
                     currentField = ""
                     fieldStarted = false
                     let next = source.index(after: index)
-                    if next < source.endIndex && source[next] == "\n" {
+                    if char == "\r" && next < source.endIndex && source[next] == "\n" {
                         index = source.index(after: next)
                     } else {
                         index = next
                     }
-                    continue
-                } else if char == "\n" {
-                    currentRow.append(currentField)
-                    rows.append(currentRow)
-                    currentRow = []
-                    currentField = ""
-                    fieldStarted = false
-                    index = source.index(after: index)
                     continue
                 } else {
                     currentField.append(char)

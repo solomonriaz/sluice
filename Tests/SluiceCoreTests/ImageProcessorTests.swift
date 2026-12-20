@@ -70,7 +70,16 @@ final class ImageProcessorTests: XCTestCase {
 
         let srcAfter = try XCTUnwrap(CGImageSourceCreateWithData(result.data as CFData, nil))
         let propsAfter = (CGImageSourceCopyPropertiesAtIndex(srcAfter, 0, nil) as? [CFString: Any]) ?? [:]
-        XCTAssertNil(propsAfter[kCGImagePropertyExifDictionary] as? NSDictionary)
+        // macOS ImageIO always emits structural ColorSpace/PixelXDimension/PixelYDimension keys for fresh JPEGs.
+        if let exifAfter = propsAfter[kCGImagePropertyExifDictionary] as? [String: Any] {
+            let structuralKeys: Set<String> = ["ColorSpace", "PixelXDimension", "PixelYDimension"]
+            let remainingSensitive = Set(exifAfter.keys).subtracting(structuralKeys)
+            XCTAssertTrue(remainingSensitive.isEmpty, "Unexpected EXIF keys remained: \(remainingSensitive)")
+        }
+        if let tiffAfter = propsAfter[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            XCTAssertNil(tiffAfter[kCGImagePropertyTIFFMake])
+            XCTAssertNil(tiffAfter[kCGImagePropertyTIFFModel])
+        }
         XCTAssertNil(propsAfter[kCGImagePropertyGPSDictionary] as? NSDictionary)
         XCTAssertNil(propsAfter[kCGImagePropertyIPTCDictionary] as? NSDictionary)
     }
