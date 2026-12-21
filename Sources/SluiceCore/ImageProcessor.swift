@@ -168,26 +168,24 @@ public enum ImageProcessor {
         let preferredFormat = targetFormat ?? detectFormat(from: data)
         let resolved = resolveWritableFormat(preferredFormat)
 
+        // The output is re-encoded without metadata, so an EXIF orientation tag would be lost.
+        // Bake any non-default orientation into the pixels instead of leaving the image sideways.
+        let longest = max(srcW, srcH)
+        let needsOrientationTransform = orientation(of: source) != 1
+
         let resizedImage: CGImage
         if preserveAspect {
-            let longest = max(srcW, srcH)
-            if longest <= boundedMax {
+            if longest <= boundedMax && !needsOrientationTransform {
                 resizedImage = originalImage
             } else {
-                let thumbOptions: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true,
-                    kCGImageSourceThumbnailMaxPixelSize: boundedMax
-                ]
-                guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary) else {
-                    throw ImageProcessorError.encodeFailed("Thumbnail downsampling failed.")
-                }
-                resizedImage = thumbnail
+                resizedImage = try orientedThumbnail(from: source, maxPixelSize: min(longest, boundedMax))
             }
         } else {
             let side = boundedMax
-            resizedImage = try redraw(originalImage, targetSize: CGSize(width: side, height: side), preserveAspect: false)
+            let upright = try needsOrientationTransform
+                ? orientedThumbnail(from: source, maxPixelSize: longest)
+                : originalImage
+            resizedImage = try redraw(upright, targetSize: CGSize(width: side, height: side), preserveAspect: false)
         }
 
         let imageToEncode: CGImage
@@ -358,6 +356,30 @@ public enum ImageProcessor {
     }
 
     // MARK: - Private Helpers
+
+    /// EXIF/TIFF orientation of the first image (1 = upright when absent).
+    private static func orientation(of source: CGImageSource) -> Int {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else {
+            return 1
+        }
+        if let value = props[kCGImagePropertyOrientation] as? Int { return value }
+        if let number = props[kCGImagePropertyOrientation] as? NSNumber { return number.intValue }
+        return 1
+    }
+
+    /// Decodes the first image with its orientation transform applied, capped at `maxPixelSize`.
+    private static func orientedThumbnail(from source: CGImageSource, maxPixelSize: Int) throws -> CGImage {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize)
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            throw ImageProcessorError.encodeFailed("Thumbnail downsampling failed.")
+        }
+        return thumbnail
+    }
 
     private static func makeCGColor(_ rgba: RGBAColor) -> CGColor {
         CGColor(

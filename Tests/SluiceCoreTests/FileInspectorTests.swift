@@ -30,6 +30,19 @@ final class FileInspectorTests: XCTestCase {
         XCTAssertEqual(FileInspector.sniffKind(bytes: Data("hello".utf8), fileExtension: "txt"), .text)
     }
 
+    func testTextStartingWithWeakMagicBytesIsNotMisclassified() {
+        // "BM" / "ID3" prefixes alone must not turn plain text into BMP or MP3.
+        XCTAssertEqual(FileInspector.sniffKind(bytes: Data("BMI,weight\n22,70\n".utf8), fileExtension: "csv"), .csv)
+        XCTAssertEqual(FileInspector.sniffKind(bytes: Data("BMW notes and more text".utf8)), .text)
+        XCTAssertEqual(FileInspector.sniffKind(bytes: Data("ID3: tagging notes".utf8), fileExtension: "txt"), .text)
+
+        // Real headers are still detected.
+        let bmpHeader = Data([0x42, 0x4D, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x36, 0x00, 0x00, 0x00])
+        XCTAssertEqual(FileInspector.sniffKind(bytes: bmpHeader), .bmp)
+        let id3Header = Data([0x49, 0x44, 0x33, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+        XCTAssertEqual(FileInspector.sniffKind(bytes: id3Header), .mp3)
+    }
+
     func testSHA256KnownVectors() {
         XCTAssertEqual(
             FileInspector.sha256(data: Data()),

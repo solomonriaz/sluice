@@ -103,6 +103,9 @@ final class SluiceState {
     private let customRecipesURL: URL
     private let defaults = UserDefaults.standard
     private var toastTask: Task<Void, Never>?
+    /// Suppresses `persistSettings()` while `loadSettings()` restores values: each restored
+    /// property's `didSet` would otherwise write the not-yet-restored defaults back to disk.
+    @ObservationIgnored private var isRestoringSettings = false
 
     private enum DefaultsKey {
         static let outputMode = "sluice.outputMode"
@@ -498,6 +501,8 @@ final class SluiceState {
     // MARK: - Persistence
 
     private func loadSettings() {
+        isRestoringSettings = true
+        defer { isRestoringSettings = false }
         if let rawMode = defaults.string(forKey: DefaultsKey.outputMode),
            let mode = OutputDestinationMode(rawValue: rawMode) {
             outputMode = mode
@@ -512,6 +517,7 @@ final class SluiceState {
     }
 
     private func persistSettings() {
+        guard !isRestoringSettings else { return }
         defaults.set(outputMode.rawValue, forKey: DefaultsKey.outputMode)
         defaults.set(dedicatedOutputPath, forKey: DefaultsKey.dedicatedOutputPath)
         defaults.set(suffixOverride, forKey: DefaultsKey.suffixOverride)
