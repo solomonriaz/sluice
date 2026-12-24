@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 public enum PDFProcessorError: LocalizedError, Sendable {
     case unreadablePDF(URL)
+    case lockedPDF(URL)
     case emptyPDFList
     case contextCreationFailed
     case ocrFailed(String)
@@ -15,6 +16,8 @@ public enum PDFProcessorError: LocalizedError, Sendable {
         switch self {
         case .unreadablePDF(let url):
             return "Unable to open PDF: \(url.lastPathComponent)."
+        case .lockedPDF(let url):
+            return "\(url.lastPathComponent) is protected with a password. Save a copy without it first."
         case .emptyPDFList:
             return "At least one PDF file is required."
         case .contextCreationFailed:
@@ -33,9 +36,7 @@ public enum PDFProcessor {
 
         let merged = PDFDocument()
         for url in urls {
-            guard let document = PDFDocument(url: url) else {
-                throw PDFProcessorError.unreadablePDF(url)
-            }
+            let document = try open(url)
             for pageIndex in 0..<document.pageCount {
                 if let page = document.page(at: pageIndex) {
                     merged.insert(page, at: merged.pageCount)
@@ -50,9 +51,7 @@ public enum PDFProcessor {
     }
 
     public static func extractText(from url: URL) throws -> String {
-        guard let document = PDFDocument(url: url) else {
-            throw PDFProcessorError.unreadablePDF(url)
-        }
+        let document = try open(url)
 
         let pageCount = document.pageCount
         if pageCount == 0 { return "" }
@@ -70,9 +69,7 @@ public enum PDFProcessor {
     }
 
     public static func compress(url: URL, jpegQuality: Double = 0.65, maxDPI: Int = 144) throws -> (data: Data, pageCount: Int) {
-        guard let document = PDFDocument(url: url) else {
-            throw PDFProcessorError.unreadablePDF(url)
-        }
+        let document = try open(url)
 
         let clampedQuality = max(0.1, min(1.0, jpegQuality))
         let clampedDPI = CGFloat(max(36, min(300, maxDPI)))
@@ -86,17 +83,13 @@ public enum PDFProcessor {
 
         for pageIndex in 0..<document.pageCount {
             guard let page = document.page(at: pageIndex) else { continue }
-            var mediaBox = page.bounds(for: .mediaBox)
-            if mediaBox.width <= 0 || mediaBox.height <= 0 {
-                mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
-            }
-
-            let renderedImage = try renderPage(page, mediaBox: mediaBox, scale: scale, maxPixels: 4096)
+            var mediaBox = uprightBox(of: page)
+            let renderedImage = try renderPage(page, size: mediaBox.size, scale: scale, maxPixels: 4096)
             let jpegImage = try reencodeAsJPEGImage(renderedImage, quality: clampedQuality)
 
             pdfContext.beginPage(mediaBox: &mediaBox)
             pdfContext.interpolationQuality = .high
-            pdfContext.draw(jpegImage, in: CGRect(origin: .zero, size: mediaBox.size))
+            pdfContext.draw(jpegImage, in: mediaBox)
             pdfContext.endPage()
         }
 
@@ -105,9 +98,7 @@ public enum PDFProcessor {
     }
 
     public static func ocrToMarkdown(url: URL, renderDPI: Int = 200) throws -> (markdown: String, pageCount: Int) {
-        guard let document = PDFDocument(url: url) else {
-            throw PDFProcessorError.unreadablePDF(url)
-        }
+        let document = try open(url)
 
         let scale = CGFloat(max(72, min(300, renderDPI))) / 72.0
         let title = url.deletingPathExtension().lastPathComponent
@@ -118,12 +109,7 @@ public enum PDFProcessor {
 
         for pageIndex in 0..<document.pageCount {
             guard let page = document.page(at: pageIndex) else { continue }
-            var mediaBox = page.bounds(for: .mediaBox)
-            if mediaBox.width <= 0 || mediaBox.height <= 0 {
-                mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
-            }
-
-            let cgImage = try renderPage(page, mediaBox: mediaBox, scale: scale, maxPixels: 2800)
+            let cgImage = try renderPage(page, size: uprightBox(of: page).size, scale: scale, maxPixels: 2800)
             let recognizedLines = try recognizeText(in: cgImage)
             let pageBody = recognizedLines.isEmpty ? "_No text detected on this page._" : recognizedLines.joined(separator: "\n")
             sections.append("## Page \(pageIndex + 1)\n\n\(pageBody)")
@@ -134,13 +120,35 @@ public enum PDFProcessor {
 
     // MARK: - Private Helpers
 
-    private static func renderPage(_ page: PDFPage, mediaBox: CGRect, scale: CGFloat, maxPixels: Int) throws -> CGImage {
-        let rawWidth = mediaBox.width * scale
-        let rawHeight = mediaBox.height * scale
+    private static func open(_ url: URL) throws -> PDFDocument {
+        guard let document = PDFDocument(url: url) else {
+            throw PDFProcessorError.unreadablePDF(url)
+        }
+        // A locked document still has pages, but they are all blank.
+        guard !document.isLocked else {
+            throw PDFProcessorError.lockedPDF(url)
+        }
+        return document
+    }
+
+    /// The page as a reader sees it: starting at zero, and with its rotation applied.
+    private static func uprightBox(of page: PDFPage) -> CGRect {
+        var size = page.bounds(for: .mediaBox).size
+        if size.width <= 0 || size.height <= 0 {
+            size = CGSize(width: 612, height: 792)
+        }
+        return page.rotation % 180 == 0
+            ? CGRect(origin: .zero, size: size)
+            : CGRect(x: 0, y: 0, width: size.height, height: size.width)
+    }
+
+    private static func renderPage(_ page: PDFPage, size: CGSize, scale: CGFloat, maxPixels: Int) throws -> CGImage {
+        let rawWidth = size.width * scale
+        let rawHeight = size.height * scale
         let capScale = min(1.0, CGFloat(maxPixels) / max(rawWidth, rawHeight, 1.0))
         let finalScale = scale * capScale
-        let pixelWidth = max(1, Int((mediaBox.width * finalScale).rounded()))
-        let pixelHeight = max(1, Int((mediaBox.height * finalScale).rounded()))
+        let pixelWidth = max(1, Int((size.width * finalScale).rounded()))
+        let pixelHeight = max(1, Int((size.height * finalScale).rounded()))
 
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
@@ -160,7 +168,6 @@ public enum PDFProcessor {
 
         context.saveGState()
         context.scaleBy(x: finalScale, y: finalScale)
-        context.translateBy(x: -mediaBox.origin.x, y: -mediaBox.origin.y)
         page.draw(with: .mediaBox, to: context)
         context.restoreGState()
 
