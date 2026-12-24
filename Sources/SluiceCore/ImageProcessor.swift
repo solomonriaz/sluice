@@ -129,9 +129,13 @@ public enum ImageProcessor {
         quality: Double = 0.88
     ) throws -> (data: Data, usedFormat: ImageOutputFormat, didFallback: Bool) {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let original = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw ImageProcessorError.unreadableImage
         }
+        // The output has no orientation tag, so turn the pixels instead.
+        let cgImage = orientation(of: source) == 1
+            ? original
+            : try orientedThumbnail(from: source, maxPixelSize: max(original.width, original.height))
 
         let resolved = resolveWritableFormat(targetFormat)
         let imageToEncode: CGImage

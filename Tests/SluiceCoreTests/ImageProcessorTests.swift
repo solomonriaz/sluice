@@ -154,4 +154,15 @@ final class ImageProcessorTests: XCTestCase {
         XCTAssertEqual((props[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue, 120)
         XCTAssertEqual((props[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, 100)
     }
+
+    func testConvertKeepsRotatedPhotosUpright() throws {
+        // Phones save an upright photo on its side, with a tag that says how to turn it.
+        let sideways = try makeTestImageData(width: 80, height: 40, format: .jpeg, orientation: 6)
+        for format in [ImageOutputFormat.png, .jpeg] {
+            let result = try ImageProcessor.convert(data: sideways, to: format)
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(result.data as CFData, nil))
+            let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual([image.width, image.height], [40, 80])
+        }
+    }
 }
