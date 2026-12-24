@@ -124,6 +124,24 @@ final class PipelineEngineTests: XCTestCase {
         }
     }
 
+    func testCSVToJSONUsesTabDelimiterForTSVInputs() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sluice-tsv-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let inputURL = dir.appendingPathComponent("people.tsv")
+        try Data("name\tcity\nAda\tLondon, UK\n".utf8).write(to: inputURL)
+
+        let engine = PipelineEngine(receiptsURL: dir.appendingPathComponent("receipts.json"))
+        let recipe = try XCTUnwrap(Recipe.builtInRecipes.first { $0.name == "CSV → JSON" })
+        let receipt = try await engine.execute(recipe: recipe, inputURLs: [inputURL])
+
+        let output = try Data(contentsOf: try XCTUnwrap(receipt.artifacts.first).outputURL)
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: output) as? [[String: String]])
+        XCTAssertEqual(rows, [["name": "Ada", "city": "London, UK"]])
+    }
+
     func testMergePDFRecipeEndToEnd() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("sluice-merge-\(UUID().uuidString)", isDirectory: true)

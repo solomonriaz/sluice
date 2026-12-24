@@ -362,8 +362,10 @@ public enum FileInspector {
             return .tiff
         }
 
-        // BMP: BM
-        if b.count >= 2 && b[0] == 0x42 && b[1] == 0x4D {
+        // BMP: "BM" + 4-byte file size + 4 reserved zero bytes. "BM" alone is too weak:
+        // plain text such as a CSV header "BMI,..." would otherwise be classified as an image.
+        if b.count >= 10 && b[0] == 0x42 && b[1] == 0x4D &&
+            b[6] == 0x00 && b[7] == 0x00 && b[8] == 0x00 && b[9] == 0x00 {
             return .bmp
         }
 
@@ -374,8 +376,8 @@ public enum FileInspector {
             return .archive
         }
 
-        // MP3: ID3 or MPEG sync word
-        if b.count >= 3 && b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33 {
+        // MP3: ID3v2 tag (major version 2-4) or MPEG sync word
+        if b.count >= 4 && b[0] == 0x49 && b[1] == 0x44 && b[2] == 0x33 && (0x02...0x04).contains(b[3]) {
             return .mp3
         }
         if b.count >= 2 && b[0] == 0xFF && (b[1] == 0xFB || b[1] == 0xF3 || b[1] == 0xF2) {

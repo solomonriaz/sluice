@@ -551,7 +551,12 @@ public actor PipelineEngine {
             let outputData: Data
             let note: String
             if item.kind == .csv {
-                outputData = try DataTransformer.csvToJSON(inputData, pretty: !minified, sortKeys: sortKeys)
+                outputData = try DataTransformer.csvToJSON(
+                    inputData,
+                    pretty: !minified,
+                    sortKeys: sortKeys,
+                    delimiter: csvDelimiter(for: item.stagedURL)
+                )
                 note = "Parsed CSV → JSON"
             } else {
                 outputData = try DataTransformer.formatJSON(inputData, sortKeys: sortKeys, minified: minified)
@@ -568,7 +573,12 @@ public actor PipelineEngine {
 
         case .csvToJSON:
             let inputData = try Data(contentsOf: item.stagedURL)
-            let outputData = try DataTransformer.csvToJSON(inputData, pretty: true, sortKeys: true)
+            let outputData = try DataTransformer.csvToJSON(
+                inputData,
+                pretty: true,
+                sortKeys: true,
+                delimiter: csvDelimiter(for: item.stagedURL)
+            )
             let nextURL = stagingDir.appendingPathComponent("csv2json-\(UUID().uuidString).json")
             try outputData.write(to: nextURL, options: .atomic)
             item.stagedURL = nextURL
@@ -673,6 +683,11 @@ public actor PipelineEngine {
             try fileManager.copyItem(at: source, to: destination)
             try? fileManager.removeItem(at: source)
         }
+    }
+
+    /// `.tsv` files are classified as `.csv`, so pick the delimiter from the file extension.
+    private func csvDelimiter(for url: URL) -> Character {
+        url.pathExtension.lowercased() == "tsv" ? "\t" : ","
     }
 
     private func kindForImageFormat(_ format: ImageOutputFormat) -> FileKind {

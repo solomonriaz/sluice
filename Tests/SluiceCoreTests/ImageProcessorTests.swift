@@ -6,7 +6,13 @@ import UniformTypeIdentifiers
 import SluiceCore
 
 final class ImageProcessorTests: XCTestCase {
-    private func makeTestImageData(width: Int, height: Int, withMetadata: Bool = false, format: UTType = .jpeg) throws -> Data {
+    private func makeTestImageData(
+        width: Int,
+        height: Int,
+        withMetadata: Bool = false,
+        format: UTType = .jpeg,
+        orientation: Int? = nil
+    ) throws -> Data {
         guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
                 data: nil,
@@ -48,6 +54,10 @@ final class ImageProcessorTests: XCTestCase {
                 kCGImagePropertyTIFFMake: "TestCam",
                 kCGImagePropertyTIFFModel: "Model-X"
             ]
+        }
+
+        if let orientation {
+            props[kCGImagePropertyOrientation] = orientation
         }
 
         CGImageDestinationAddImage(dest, cgImage, props as CFDictionary)
@@ -95,6 +105,26 @@ final class ImageProcessorTests: XCTestCase {
         let unchanged = try ImageProcessor.resize(data: small, maxDimension: 512, preserveAspect: true)
         XCTAssertEqual(unchanged.width, 64)
         XCTAssertEqual(unchanged.height, 32)
+    }
+
+    func testResizeBakesOrientationWhenNotDownscaling() throws {
+        // 40×20 pixels tagged orientation 6 (rotate 90° CW) displays as 20×40.
+        let rotated = try makeTestImageData(width: 40, height: 20, format: .jpeg, orientation: 6)
+        let src = try XCTUnwrap(CGImageSourceCreateWithData(rotated as CFData, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+        XCTAssertEqual((props[kCGImagePropertyOrientation] as? NSNumber)?.intValue, 6)
+
+        // No downscale needed, but the orientation tag is dropped on re-encode, so it must be baked in.
+        let resized = try ImageProcessor.resize(data: rotated, maxDimension: 2400, preserveAspect: true)
+        XCTAssertEqual(resized.width, 20)
+        XCTAssertEqual(resized.height, 40)
+
+        let outSrc = try XCTUnwrap(CGImageSourceCreateWithData(resized.data as CFData, nil))
+        let outProps = (CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil) as? [CFString: Any]) ?? [:]
+        let outOrientation = (outProps[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        XCTAssertEqual(outOrientation, 1)
+        XCTAssertEqual((outProps[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue, 20)
+        XCTAssertEqual((outProps[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue, 40)
     }
 
     func testConvertPNGToJPEGAndTIFF() throws {
