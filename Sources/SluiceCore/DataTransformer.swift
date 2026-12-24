@@ -134,7 +134,6 @@ public enum DataTransformer {
         _ csvData: Data,
         pretty: Bool = true,
         sortKeys: Bool = true,
-        coerceTypes: Bool = false,
         delimiter: Character = ","
     ) throws -> Data {
         guard let text = String(data: csvData, encoding: .utf8) else {
@@ -146,27 +145,31 @@ public enum DataTransformer {
             return Data("[]\n".utf8)
         }
 
-        // Deduplicate and fill blank headers deterministically
+        // Deduplicate and fill blank headers deterministically. Rows can be longer than the header,
+        // and a made-up name can already be taken, so no cell may lose its column.
+        let width = rows.map(\.count).max() ?? 0
+        let names = (0..<width).map { idx in
+            let trimmed = idx < rawHeaders.count ? rawHeaders[idx].trimmingCharacters(in: .whitespaces) : ""
+            return trimmed.isEmpty ? "column_\(idx + 1)" : trimmed
+        }
         var headers: [String] = []
-        var counts: [String: Int] = [:]
-        for (idx, header) in rawHeaders.enumerated() {
-            let trimmed = header.trimmingCharacters(in: .whitespaces)
-            let base = trimmed.isEmpty ? "column_\(idx + 1)" : trimmed
-            let seen = counts[base, default: 0]
-            counts[base] = seen + 1
-            headers.append(seen == 0 ? base : "\(base)_\(seen + 1)")
+        var used = Set<String>()
+        for name in names {
+            var unique = name
+            var number = 2
+            while used.contains(unique) || (number > 2 && names.contains(unique)) {
+                unique = "\(name)_\(number)"
+                number += 1
+            }
+            used.insert(unique)
+            headers.append(unique)
         }
 
         var objects: [[String: Any]] = []
         for row in rows.dropFirst() {
             var dict: [String: Any] = [:]
             for (idx, header) in headers.enumerated() {
-                let rawValue = idx < row.count ? row[idx] : ""
-                if coerceTypes {
-                    dict[header] = coerceScalar(rawValue)
-                } else {
-                    dict[header] = rawValue
-                }
+                dict[header] = idx < row.count ? row[idx] : ""
             }
             objects.append(dict)
         }
@@ -325,20 +328,6 @@ public enum DataTransformer {
     }
 
     // MARK: - Private Helpers
-
-    private static func coerceScalar(_ raw: String) -> Any {
-        let trimmed = raw.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { return NSNull() }
-        if trimmed.lowercased() == "true" { return true }
-        if trimmed.lowercased() == "false" { return false }
-        if let intVal = Int(trimmed), !(trimmed.count > 1 && trimmed.hasPrefix("0")) {
-            return intVal
-        }
-        if let doubleVal = Double(trimmed), !(trimmed.count > 1 && trimmed.hasPrefix("0") && !trimmed.hasPrefix("0.")) {
-            return doubleVal
-        }
-        return raw
-    }
 
     private static func stringifyJSONValue(_ value: Any) -> String {
         if value is NSNull { return "" }

@@ -28,6 +28,16 @@ final class DataTransformerTests: XCTestCase {
         XCTAssertEqual(parsedRows[2], ["Tokyo", "Quiet"])
     }
 
+    func testCSVToJSONKeepsEveryCell() throws {
+        func convert(_ csv: String) throws -> String {
+            String(decoding: try DataTransformer.csvToJSON(Data(csv.utf8), pretty: false), as: UTF8.self)
+        }
+        XCTAssertEqual(try convert("a,b\n1,2,3\n4\n"), "[{\"a\":\"1\",\"b\":\"2\",\"column_3\":\"3\"},{\"a\":\"4\",\"b\":\"\",\"column_3\":\"\"}]")
+        XCTAssertEqual(try convert("a,a_2,a\n1,2,3\n"), "[{\"a\":\"1\",\"a_2\":\"2\",\"a_3\":\"3\"}]")
+        XCTAssertEqual(try convert("a,a,a_2\n1,2,3\n"), "[{\"a\":\"1\",\"a_2\":\"3\",\"a_3\":\"2\"}]")
+        XCTAssertEqual(try convert("a,,a\n1,2,3\n"), "[{\"a\":\"1\",\"a_2\":\"3\",\"column_2\":\"2\"}]")
+    }
+
     func testJSONToCSVPreservesBooleansAndNestedObjects() throws {
         let json = """
         [
